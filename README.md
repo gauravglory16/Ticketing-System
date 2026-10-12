@@ -1,36 +1,245 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ITSM Visor
 
-## Getting Started
+A multi-tenant IT Service Management platform, built toward the brief in
+`MASTER_PROMPT.md`. This README is the single source of truth for what is
+**actually implemented and verified** versus what remains — per the brief's
+own instruction, nothing here is marked done unless it has been built and
+tested against a real database and a real running server.
 
-First, run the development server:
+## What's actually implemented (Phases 1-3)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Everything below runs against a real PostgreSQL database with real
+authentication — none of it is mocked, and all of it is covered by the
+automated tests in `src/test/` (24 tests, all passing against both the dev
+server and a production build).
+
+- **Multi-tenant data model** — Postgres schema (`src/db/schema.ts`,
+  Drizzle ORM) covering tenants, users, roles, departments, assignment
+  groups, categories, the configurable impact/urgency priority matrix,
+  incidents, comments, ticket history, and an audit log.
+- **Authentication & RBAC** — email+password login (bcrypt-hashed, scoped
+  per tenant+organisation slug), JWT sessions, and a 12-role permission
+  system (`src/lib/permissions.ts`) matching the brief's role list.
+  Permissions are enforced **server-side on every API route**, not just
+  hidden in the UI.
+- **Tenant isolation** — every database query is scoped by the tenant ID
+  from the authenticated session, never from client input. Verified by
+  tests that actively try to read/write another tenant's ticket by ID and
+  confirm it 404s.
+- **Incident management vertical slice**:
+  - Auto-generated ticket numbers (`INC-000001`), safe under concurrent
+    creation (see "A real bug this caught" below).
+  - Impact × Urgency → Priority, calculated server-side from a
+    tenant-configurable matrix (seeded with the brief's documented
+    defaults).
+  - Controlled status transitions (New → Assigned → In Progress →
+    Pending/Waiting for Customer → Resolved → Closed), enforced
+    server-side — invalid jumps are rejected, and a ticket cannot be
+    marked Resolved without resolution category + notes.
+  - Assignment, public comments, internal notes (hidden from end users),
+    full chronological activity history, reopen handling.
+- **Minimal working UI** — real login page, ticket queue (role-scoped —
+  agents see everything in their tenant, end users see only their own),
+  new-incident form, and a ticket workspace (conversation, internal notes,
+  status/priority/assignee controls, activity history). No placeholder
+  buttons or fake data — everything reads and writes through the same API
+  the tests exercise.
+
+### A real bug this caught
+
+The automated concurrency test (`src/test/concurrency.test.ts`) fired 15
+simultaneous ticket-creation requests and found that only 8 succeeded — a
+genuine bug in the ticket-numbering retry logic (it was checking the error
+code on the wrong property after Drizzle wraps Postgres errors). Fixed and
+re-verified; left documented in `src/app/api/tickets/route.ts` and
+`src/lib/ticket-number.ts`. Flagging this here because it's the kind of
+thing "trust me, it's done" claims paper over — the test suite is what
+makes the claim checkable.
+
+## What's deferred (Phases 4-9 of the brief)
+
+Not built yet. Listed explicitly so nothing is implied to work that
+doesn't:
+
+- Service request catalogue, multi-stage approvals, fulfilment tasks
+- Real SLA engine (business-hours/holiday-aware timers, escalation,
+  breach notifications) — the schema has `respondedAt`/`resolvedAt`
+  timestamps ready for this, but no timer/escalation logic exists yet
+- Problem management, change enablement
+- Knowledge base
+- Asset management / CMDB
+- Email-to-ticket ingestion, outbound notifications, automation rule
+  builder
+- Dashboards/reporting beyond the raw ticket queue
+- File attachments / object storage
+- MFA, enterprise SSO
+- Custom roles UI (the data model and permission-union logic exist;
+  there's no admin screen to create one yet)
+- CSV import/export
+- Platform-level tenant provisioning/suspension/billing screens (tenants
+  currently exist, but are created by direct seed/SQL, not a UI)
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                      Browser                             │
+└───────────────┬─────────────────────┬────────────────────┘
+                 │                     │
+         Agent Console          Self-Service Portal
+     (role: agent-like roles)   (role: END_USER)
+                 │                     │
+                 └──────────┬──────────┘
+                             ▼
+                  Next.js (App Router, TS)
+              ┌─────────────────────────────┐
+              │  Server Components (reads)   │
+              │  API Routes (/api/tickets/*) │
+              │  NextAuth (JWT sessions)     │
+              └───────────────┬──────────────┘
+                               │ Drizzle ORM
+                               ▼
+                    PostgreSQL (multi-tenant,
+                    tenant_id on every row)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Every ticket-affecting request flows: **session (who + which tenant +
+role) → permission check → tenant-scoped query → audit/history write**.
+See `src/lib/api-auth.ts`, `src/lib/permissions.ts`, and the route files
+under `src/app/api/tickets/` for exactly where each of those happens.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Technology choices and one deliberate substitution
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Stack: Next.js (App Router) + TypeScript + Tailwind CSS, PostgreSQL,
+NextAuth (Auth.js) v5, Zod for input validation, Vitest for tests — as
+specified, with one substitution:
 
-## Learn More
+**ORM: Drizzle instead of Prisma.** The brief said Prisma "or an
+equivalent ORM," with instructions to pick the closest production-capable
+alternative and explain the trade-off if the exact stack isn't supported
+in the build environment. Prisma's CLI needs to download a Rust query-
+engine binary from `binaries.prisma.sh` at migration time; that host was
+blocked by this sandbox's network policy (not a problem with Prisma
+itself — it works normally with standard internet access, e.g. on your
+VPS). Drizzle talks to Postgres directly through `node-postgres` with no
+binary download step, so migrations could actually be generated and
+verified against a real database here rather than left untested. Trade-
+off: Drizzle's query API is lower-level than Prisma's (less automatic
+relation loading, more explicit joins); its migration tooling and type
+safety are otherwise comparable. If you'd rather standardize on Prisma for
+your team's familiarity, it's a worthwhile follow-up swap once this runs
+somewhere with unrestricted internet access — the schema in
+`src/db/schema.ts` maps directly to a Prisma schema if needed.
 
-To learn more about Next.js, take a look at the following resources:
+## Project layout
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+src/
+  app/
+    (app)/               # authenticated screens (layout checks session)
+      tickets/            # queue, [id] detail, new
+    api/tickets/          # REST-ish API routes (the real business logic)
+    login/
+  auth.ts                 # NextAuth config
+  db/
+    schema.ts              # Drizzle schema (source of truth for the DB)
+    client.ts               # pooled pg connection
+    seed.ts                  # demo data — see below
+  lib/
+    permissions.ts        # role -> permission map
+    priority.ts            # impact x urgency -> priority
+    ticket-transitions.ts   # status state machine + resolution-notes rule
+    ticket-number.ts         # INC-000001 generator (concurrency-safe)
+    api-auth.ts               # session helper every API route calls first
+  test/                    # Vitest: unit + black-box integration tests
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Setup (local development)
 
-## Deploy on Vercel
+Requires Node 22+, and a PostgreSQL instance you can connect to.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+npm install
+cp .env.example .env     # then edit DATABASE_URL, NEXTAUTH_SECRET, etc.
+npm run db:generate      # generate SQL from src/db/schema.ts (already done; re-run after schema changes)
+npm run db:migrate       # apply migrations to your database
+npm run db:seed          # creates two demo tenants — see below
+npm run dev
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Then visit `http://localhost:3000`.
+
+### Demo accounts (clearly seeded demonstration data, not real users)
+
+Two fully isolated tenants are seeded, each with 4 users, used throughout
+the automated tests to prove tenant isolation:
+
+| Tenant slug | Emails | Password |
+|---|---|---|
+| `acme` | admin\@example.com, manager\@example.com, agent\@example.com, user\@example.com | `Demo!2026` |
+| `bluewave` | (same emails) | `Demo!2026` |
+
+Sign in with the tenant slug (`acme` or `bluewave`), one of those emails,
+and the password above.
+
+## Running the tests
+
+```bash
+npm test
+```
+
+This spins up (or reuses) a real `next dev` server and runs real HTTP
+requests against it — login, ticket creation, status transitions, tenant
+isolation, RBAC, concurrency — plus pure unit tests for the priority
+matrix and transition rules. Requires the database to be seeded first
+(`npm run db:seed`).
+
+## Deployment
+
+See `DEPLOYMENT.md` for the full walkthrough (Docker, or bare VPS with
+systemd + Nginx + Let's Encrypt).
+
+## Security considerations and known limitations
+
+Implemented: bcrypt password hashing, server-side tenant scoping on every
+query, server-side RBAC checks (not just UI hiding), Zod input validation
+on every mutating endpoint, parameterized queries throughout (Drizzle —
+no raw string interpolation into SQL), an audit-event log for
+authentication and ticket actions, HttpOnly session cookies.
+
+**Not yet implemented / explicitly out of scope for this phase:**
+
+- Rate limiting / brute-force protection on login (brief §15 — important
+  before any public deployment; not built in Phase 1-3)
+- CSRF protection beyond NextAuth's built-in CSRF token on the credentials
+  flow — fine for this API-as-same-origin-app shape, but revisit if a
+  separate frontend origin is ever introduced
+- Encryption at rest — depends on your Postgres hosting; Postgres itself
+  doesn't encrypt data files by default, your disk/volume encryption
+  (e.g. your cloud provider's default) is what provides this
+- File upload handling (not built yet — no attachments feature exists)
+- Formal security review / penetration test — **this codebase has not had
+  one**, and per the brief's own instruction, no claim is made that it is
+  "production-secure" or compliant with the Australian Privacy Act purely
+  because reasonable security practices were followed. That requires a
+  proper assessment before handling real customer data.
+- Secrets in this repo's `.env.example` are placeholders only; `.env`
+  itself is gitignored and must never be committed.
+
+## Roadmap
+
+1. **SLA engine** (Phase 5) — business-hours-aware timers, breach
+   escalation, warning notifications. The data model already has the
+   timestamps this needs.
+2. **Email-to-ticket + outbound notifications** (Phase 4/11) — almost
+   certainly the next highest-value addition for an MSP-style workflow.
+3. **Service request catalogue + approvals** (Phase 4).
+4. **Dashboards/reporting** (Phase 12) — real queries against the audit
+   and ticket-history tables already being written.
+5. Problem management, change enablement, knowledge base, asset/CMDB
+   (Phases 6-7) — in roughly that order, since problems/changes link back
+   to incidents already in place.
+6. Security hardening pass (rate limiting, MFA, dependency audit —
+   `npm audit` currently reports vulnerabilities in transitive
+   dependencies worth reviewing before any production use) and
+   accessibility pass (Phase 8).
