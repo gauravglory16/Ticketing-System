@@ -6,6 +6,31 @@ A multi-tenant IT Service Management platform, built toward the brief in
 own instruction, nothing here is marked done unless it has been built and
 tested against a real database and a real running server.
 
+
+## What works today (v0.2)
+
+A working multi-tenant incident desk, verified by 38 automated tests that run against the real server and database:
+
+- **Sign-in** with per-organisation accounts, deactivation blocks login, audit log of successes and failures.
+- **Dashboard** (`/dashboard`, staff only): open / unassigned / critical / overdue counts, SLA compliance, average first-response and resolution time, 14-day created-vs-resolved trend, open by priority, by category, agent workload, recent activity. All computed from the database for the signed-in tenant only.
+- **Ticket queue** with saved views (All open, My tickets, Unassigned, Critical, Overdue, Waiting on customer, Resolved) with live counts, search by number or subject, and a resolution-due countdown.
+- **SLA targets** set from priority when a ticket is created (P1 15 min / 4 h, P2 1 h / 8 h, P3 4 h / 24 h, P4 8 h / 72 h). *Limitation:* targets run on a 24x7 clock; business-hours calendars and pause-on-waiting are not implemented.
+- **Incident lifecycle** with enforced status transitions, calculated priority, internal notes vs public replies, resolution notes required.
+- **User administration** (`/admin/users`): create users, change roles, activate/deactivate. Admin role can only be granted by an admin; you can't change your own role or active state.
+- **Email-to-ticket** webhook (`POST /api/inbound/email`): see below.
+
+### Email-to-ticket
+
+Set `INBOUND_EMAIL_SECRET` (the endpoint is disabled without it) and point your mail provider's inbound-parse feature (Postmark, Mailgun, SendGrid, SES + Lambda) at the URL, sending the shared secret in the `x-inbound-secret` header with JSON `{ "tenantSlug", "from", "subject", "text" }`.
+
+- Known, active sender: a new ticket is created (source EMAIL, medium/medium until an agent triages). If the subject contains an existing ticket number the sender raised (e.g. `Re: [INC-000012] ...`) the message is added as a reply instead.
+- Unknown sender: rejected with HTTP 202 and logged. Nobody is auto-created.
+- **Not built:** polling a mailbox directly (IMAP/Graph), attachments, outbound notification emails, HTML-to-text cleanup, quoted-reply stripping. You still need the mail-provider side configured; this repo only provides the receiving endpoint.
+
+### Still not built
+
+Service catalogue, change and problem management, knowledge base, CMDB, attachments, outbound notifications, MFA/SSO, password reset, rate limiting. See the roadmap below. The interactive HTML demo shows these screens as design previews only.
+
 ## What's actually implemented (Phases 1-3)
 
 Everything below runs against a real PostgreSQL database with real

@@ -14,6 +14,7 @@ import {
   tickets,
 } from "./schema";
 import { DEFAULT_PRIORITY_MATRIX } from "@/lib/priority";
+import { slaDueDates } from "@/lib/sla";
 
 const DEMO_PASSWORD = "Demo!2026"; // seeded demo accounts only — never used for real credentials
 
@@ -100,21 +101,41 @@ async function seedTenant(opts: { name: string; slug: string }) {
   }
 
   // One seeded demonstration ticket so the queue isn't empty on first login.
-  await db.insert(tickets).values({
-    tenantId: tenant.id,
-    number: "INC-000001",
-    shortDescription: "[DEMO] Laptop won't connect to office Wi-Fi",
-    description: "Seeded demonstration ticket — safe to resolve/close/delete.",
-    requesterId: endUser.id,
-    departmentId: dept.id,
-    categoryId: networkCat.id,
-    impact: "MEDIUM",
-    urgency: "MEDIUM",
-    priority: DEFAULT_PRIORITY_MATRIX.MEDIUM.MEDIUM,
-    status: "NEW",
-    assignmentGroupId: svcDesk.id,
-    source: "PORTAL",
-  });
+  // A small spread of demonstration tickets so dashboards and queue views have
+  // something to show. All are clearly labelled [DEMO] and safe to delete.
+  const demo: Array<{
+    n: number; title: string; impact: "LOW" | "MEDIUM" | "HIGH"; urgency: "LOW" | "MEDIUM" | "HIGH";
+    status: "NEW" | "ASSIGNED" | "IN_PROGRESS" | "WAITING_FOR_CUSTOMER" | "RESOLVED"; ageMin: number; assign?: boolean;
+    cat: typeof networkCat; source: "PORTAL" | "EMAIL" | "PHONE";
+  }> = [
+    { n: 1, title: "[DEMO] Laptop won't connect to office Wi-Fi", impact: "MEDIUM", urgency: "MEDIUM", status: "NEW", ageMin: 30, cat: networkCat, source: "PORTAL" },
+    { n: 2, title: "[DEMO] Server room temperature alarm", impact: "HIGH", urgency: "HIGH", status: "NEW", ageMin: 120, cat: hardwareCat, source: "PHONE" },
+    { n: 3, title: "[DEMO] VPN drops every 20 minutes", impact: "HIGH", urgency: "MEDIUM", status: "IN_PROGRESS", ageMin: 400, assign: true, cat: networkCat, source: "EMAIL" },
+    { n: 4, title: "[DEMO] Reception printer offline", impact: "LOW", urgency: "LOW", status: "WAITING_FOR_CUSTOMER", ageMin: 2900, assign: true, cat: hardwareCat, source: "EMAIL" },
+    { n: 5, title: "[DEMO] New starter needs laptop", impact: "LOW", urgency: "MEDIUM", status: "ASSIGNED", ageMin: 1500, assign: true, cat: hardwareCat, source: "PORTAL" },
+  ];
+  for (const d of demo) {
+    const priority = DEFAULT_PRIORITY_MATRIX[d.impact][d.urgency];
+    const created = new Date(Date.now() - d.ageMin * 60_000);
+    await db.insert(tickets).values({
+      tenantId: tenant.id,
+      number: `INC-${String(d.n).padStart(6, "0")}`,
+      shortDescription: d.title,
+      description: "Seeded demonstration ticket — safe to resolve/close/delete.",
+      requesterId: endUser.id,
+      departmentId: dept.id,
+      categoryId: d.cat.id,
+      impact: d.impact,
+      urgency: d.urgency,
+      priority,
+      status: d.status,
+      assigneeId: d.assign ? agent.id : null,
+      assignmentGroupId: svcDesk.id,
+      source: d.source,
+      createdAt: created,
+      ...slaDueDates(priority, created),
+    });
+  }
 
   return { tenant, admin, manager, agent, endUser, svcDesk, infra, network, dept, hardwareCat, networkCat };
 }

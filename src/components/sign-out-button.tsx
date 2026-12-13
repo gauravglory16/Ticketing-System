@@ -6,7 +6,7 @@ export function SignOutButton() {
   return (
     <button
       onClick={() => signOut({ callbackUrl: "/login" })}
-      className="text-slate-500 hover:text-slate-900 underline underline-offset-2"
+      className="text-slate-300 hover:text-white underline underline-offset-2"
     >
       Sign out
     </button>

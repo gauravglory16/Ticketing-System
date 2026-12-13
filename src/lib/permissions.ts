@@ -67,3 +67,9 @@ export function hasPermission(role: SystemRole, permission: Permission): boolean
 export function isAgentLike(role: SystemRole): boolean {
   return hasPermission(role, "ticket:read:all");
 }
+
+// Only an admin may hand out the admin role; managers can manage everyone below that.
+export function canAssignRole(actor: SystemRole, target: string): boolean {
+  if (target === "TENANT_ADMIN") return actor === "TENANT_ADMIN" || actor === "PLATFORM_SUPER_ADMIN";
+  return true;
+}

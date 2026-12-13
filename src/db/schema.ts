@@ -207,6 +207,9 @@ export const tickets = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
     updatedAt: timestamp("updated_at").notNull().defaultNow(),
     respondedAt: timestamp("responded_at"),
+    // SLA targets, computed from priority when the ticket is created (see lib/sla.ts).
+    responseDueAt: timestamp("response_due_at"),
+    resolutionDueAt: timestamp("resolution_due_at"),
     resolvedAt: timestamp("resolved_at"),
     closedAt: timestamp("closed_at"),
   },

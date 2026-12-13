@@ -1,0 +1,37 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: devpassword
+          POSTGRES_DB: itsm_visor
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:devpassword@localhost:5432/itsm_visor
+      NEXTAUTH_SECRET: ci-only-secret-00000000000000000000000000000000
+      NEXTAUTH_URL: http://localhost:3000
+      AUTH_TRUST_HOST: "true"
+      INBOUND_EMAIL_SECRET: ci-inbound-secret-0000000000000000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npx drizzle-kit migrate
+      - run: npm run db:seed
+      # Integration tests start `next dev` themselves (see src/test/global-setup.ts)
+      - run: npm test
